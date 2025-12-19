@@ -1,0 +1,94 @@
+services:
+  api-gateway:
+    image: nginx:alpine
+    container_name: api-gateway
+    depends_on:
+      - auth-service
+      - acad-service
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    networks:
+      - microservice-networks
+    ports:
+      - "8081:80"
+
+  # Auth Servic1e
+  auth-service:
+    build: ./auth-service
+    container_name: auth-service
+    cpus: 0.5
+    mem_limit: 512m
+    depends_on:
+      - auth-db
+    environment:
+      - NODE_ENV=development
+      - PORT=3001
+      - MONGO_URI=mongodb://auth-db:27017/auth
+      - JWT_SECRET=9b247aaf41f55efe
+    networks:
+      - microservice-networks
+    ports:
+      - "3001:3001"
+    volumes:
+      - ./auth-service:/app
+      - /app/node_modules
+
+  # Auth Database
+  auth-db:
+    image: mongo:6.0
+    container_name: auth-db
+    restart: always
+    networks:
+      - microservice-networks
+    volumes:
+      - ./auth-data:/data/db
+    ports:
+      - "27017:27017"
+
+
+  acad-service:
+    build: ./acad-service
+    container_name: acad-service
+    depends_on:
+      - acad-db
+    environment:
+      - DB_HOST=acad-db
+      - DB_PORT=5432
+      - DB_NAME=products
+      - DB_USER=productuser
+      - DB_PASSWORD=productpass
+    ports:
+      - "3002:3002"
+    networks:
+      - microservice-networks
+    volumes:
+      - ./acad-service:/app
+      - /app/node_modules
+
+  acad-db:
+    image: postgres:16
+    container_name: acad-db
+    environment:
+      POSTGRES_DB: products
+      POSTGRES_USER: productuser
+      POSTGRES_PASSWORD: productpass
+    volumes:
+      - ./product-data:/var/lib/postgresql/data
+      - ./acad-service/db_kelas.sql:/docker-entrypoint-initdb.d/db_kelas.sql:ro
+
+    networks:
+    - microservice-networks
+    ports:
+      - "5432:5432"
+
+networks:
+  microservice-networks:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.16.0.0/28
+
+volumes:
+  auth-data:
+  product-data:
+  order-data:

@@ -1,0 +1,129 @@
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
+from typing import Optional, List
+import psycopg2
+from psycopg2.extras import RealDictCursor
+import os
+from datetime import datetime
+from contextlib import contextmanager
+
+
+
+app = FastAPI(title="Product Service", version="1.0.0")
+
+# CORS middleware
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Database configuration
+DB_CONFIG = {
+    'host': os.getenv('DB_HOST', 'localhost'),
+    'port': os.getenv('DB_PORT', '5432'),
+    'database': os.getenv('DB_NAME', 'products'),
+    'user': os.getenv('DB_USER', 'productuser'),
+    'password': os.getenv('DB_PASSWORD', 'productpass')
+}
+
+def row_to_dict(row):
+    if row is None:
+        return None
+    return dict(row)
+
+class Mahasiswa(BaseModel):
+    nim: str
+    nama: str
+    jurusan: str
+    angkatan: int = Field(ge=0)
+
+# Database connection pool
+@contextmanager
+def get_db_connection():
+    conn = psycopg2.connect(**DB_CONFIG)
+    try:
+        yield conn
+        conn.commit()
+    except Exception as e:
+        conn.rollback()
+        raise e
+    finally:
+        conn.close()
+
+@app.on_event("startup")
+async def startup_event():
+    try:
+        with get_db_connection() as conn:
+            print("Acad Service: Connected to PostgreSQL")
+    except Exception as e:
+        print(f"Acad Service: PostgreSQL connection error: {e}")
+
+# Health check
+@app.get("/health")
+async def health_check():
+    return {
+        "status": "Acad Service is running",
+        "timestamp": datetime.now().isoformat()
+    }
+
+@app.get("/api/acad/mahasiswa")
+async def get_mahasiswa():
+    try:
+        with get_db_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT * FROM mahasiswa")
+            return cursor.fetchall()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/acad/ips")
+async def get_IPS():
+    try:
+        with get_db_connection() as data:
+            cursor = data.cursor(cursor_factory=RealDictCursor)
+
+            query = "select m.nim, m.nama, m.jurusan, krs.nilai, mk.sks  from mahasiswa m join krs on krs.nim = m.nim join mata_kuliah mk ON mk.kode_mk = krs.kode_mk where m.nim = '22002'"
+
+            cursor.execute(query)
+            rows = cursor.fetchall()
+
+            if not rows:
+                raise HTTPException(status_code=404, detail="Data mahasiswa tidak ditemukan")
+
+            konvers_nilai = {
+                'A': 4,
+                'A-': 3.75,
+                'B+': 3.5,
+                'B': 3,
+                'B-': 2.75,
+                'C+': 2.5,
+                'C': 2,
+                'D': 1,
+                'E': 0,
+            }
+
+            value_total = 0
+            total_sks = 0
+
+            for i in rows:
+                value_angka = konvers_nilai.get(i["nilai"].strip(), 0)
+                sks = i["sks"]
+
+                value_total += value_angka * sks
+                total_sks += sks
+
+            IPS = round(value_total / total_sks, 2) if total_sks > 0 else 0
+
+            return {
+                "NIM": rows[0]["nim"],
+                "Nama Mahasiswa": rows[0]["nama"],
+                "Jurusan": rows[0]["jurusan"],
+                "IPS": IPS
+            }
+
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
